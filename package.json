@@ -1,0 +1,11 @@
+{
+  "name": "anhngoc",
+  "version": "1.0.0",
+  "description": "ANHNGOC - quét và lọc đơn hàng trùng",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  }
+}

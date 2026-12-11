@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ANHNGOC</title>
+<style>
+*{box-sizing:border-box;font-family:Roboto,"Segoe UI",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#f3f5f4;color:#1b2420}
+body{display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px)}
+header{background:#14532d;color:#fff;padding:14px 16px;font-size:20px;font-weight:700;letter-spacing:.5px}
+main{flex:1;overflow-y:auto;padding:12px 12px 20px}
+.stats{display:flex;gap:8px;margin-bottom:10px}
+.stat{flex:1;background:#fff;border-radius:10px;padding:10px;text-align:center;border:1px solid #d9dfdc}
+.stat b{display:block;font-size:26px;font-weight:700}
+.stat span{font-size:13px;color:#55625c}
+.stat.y{background:#fff3b0;border-color:#e6c200}
+#alert{display:none;background:#c62828;color:#fff;border-radius:10px;padding:14px;font-size:18px;font-weight:700;margin-bottom:10px;text-align:center}
+#alert.ok{background:#2e7d32}
+.btn{border:0;border-radius:10px;padding:13px 14px;font-size:16px;font-weight:500;background:#14532d;color:#fff}
+.btn.g{background:#e3e8e5;color:#1b2420}
+.btn.r{background:#fff;color:#c62828;border:1px solid #c62828}
+.row{display:flex;gap:8px;margin-bottom:10px}
+.row input{flex:1;min-width:0;border:1px solid #b8c2bd;border-radius:10px;padding:12px;font-size:16px}
+#cam{display:none;position:relative;margin-bottom:10px;border-radius:12px;overflow:hidden;background:#000}
+#cam video{width:100%;max-height:300px;object-fit:cover;display:block}
+#cam .box{position:absolute;inset:25% 12%;border:3px solid #fff;border-radius:10px;opacity:.8;pointer-events:none}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #d9dfdc;border-radius:10px;padding:11px 12px;margin-bottom:6px;font-size:17px}
+li.miss{background:#ffe566;border-color:#e6c200;font-weight:700}
+li .t{flex:1;word-break:break-all}
+li small{color:#55625c;font-size:12px;font-weight:400}
+li button{border:0;background:none;font-size:22px;color:#8a948f;padding:2px 8px}
+.empty{text-align:center;color:#6b7771;padding:26px 10px}
+.legend{font-size:13px;color:#55625c;margin:4px 0 8px}
+nav{display:flex;background:#fff;border-top:1px solid #cfd6d2;padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;border:0;background:none;padding:14px 4px;font-size:16px;font-weight:500;color:#55625c;border-top:4px solid transparent}
+nav button.on{color:#14532d;border-top-color:#14532d;font-weight:700}
+nav b{margin-left:4px}
+</style>
+</head>
+<body>
+<header>ANHNGOC</header>
+<main>
+  <div id="alert"></div>
+  <div class="stats">
+    <div class="stat"><b id="nTotal">0</b><span id="lTotal"></span></div>
+    <div class="stat y"><b id="nMiss">0</b><span>Đơn thiếu</span></div>
+  </div>
+  <div class="row">
+    <button class="btn" id="camBtn" style="flex:1">Mở camera quét</button>
+    <button class="btn r" id="clearBtn">Xóa hết</button>
+  </div>
+  <div id="cam"><video id="v" playsinline muted></video><div class="box"></div></div>
+  <div class="row">
+    <input id="manual" placeholder="Nhập hoặc dùng máy quét, rồi bấm Enter" autocomplete="off">
+    <button class="btn g" id="addBtn">Thêm</button>
+  </div>
+  <div class="legend">Nền vàng: đơn chưa có ở thư mục còn lại.</div>
+  <ul id="list"></ul>
+</main>
+<nav>
+  <button id="t_new" class="on">Đơn mới<b id="cNew">0</b></button>
+  <button id="t_done">Đơn đã đóng<b id="cDone">0</b></button>
+</nav>
+<script src="jsQR.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let data={new:[],done:[]};
+try{data=Object.assign(data,JSON.parse(localStorage.getItem('anhngoc')||'{}'))}catch(e){}
+let tab='new',stream=null,timer=null,last='',lastAt=0;
+const NAME={new:'Đơn mới',done:'Đơn đã đóng'};
+const save=()=>{try{localStorage.setItem('anhngoc',JSON.stringify(data))}catch(e){}};
+
+// Tiếng bíp
+let ac;
+function beep(bad){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    const n=bad?3:1;
+    for(let i=0;i<n;i++){
+      const o=ac.createOscillator(),g=ac.createGain();
+      o.type='square';o.frequency.value=bad?880:1200;
+      g.gain.value=.25;o.connect(g);g.connect(ac.destination);
+      const s=ac.currentTime+i*.22;o.start(s);o.stop(s+.15);
+    }}catch(e){}
+  if(bad&&navigator.vibrate)navigator.vibrate([200,100,200]);
+}
+let at;
+function say(msg,ok){
+  const a=$('alert');a.textContent=msg;a.className=ok?'ok':'';a.style.display='block';
+  clearTimeout(at);at=setTimeout(()=>a.style.display='none',ok?1200:4000);
+}
+
+// Thêm mã: trùng thì báo đỏ, không tính thêm
+function addCode(raw){
+  const c=String(raw||'').trim().toUpperCase();
+  if(!c)return;
+  const list=data[tab];
+  if(list.some(x=>x.c===c)){beep(true);say('ĐƠN TRÙNG: '+c+' (chỉ tính 1 đơn)',false);return}
+  list.unshift({c,t:Date.now()});
+  save();beep(false);say('Đã thêm: '+c,true);render();
+}
+function render(){
+  const other=tab==='new'?'done':'new';
+  const set=new Set(data[other].map(x=>x.c));
+  const mine=data[tab];
+  const miss=mine.filter(x=>!set.has(x.c)).length;
+  const missOther=data[other].filter(x=>!new Set(mine.map(y=>y.c)).has(x.c)).length;
+  $('nTotal').textContent=mine.length;$('lTotal').textContent='Tổng '+NAME[tab];
+  $('nMiss').textContent=data.new.filter(x=>!new Set(data.done.map(y=>y.c)).has(x.c)).length
+    +data.done.filter(x=>!new Set(data.new.map(y=>y.c)).has(x.c)).length;
+  $('cNew').textContent=data.new.length;$('cDone').textContent=data.done.length;
+  $('list').innerHTML=mine.length?mine.map(x=>{
+    const m=!set.has(x.c);
+    return `<li class="${m?'miss':''}"><span class="t">${x.c.replace(/</g,'&lt;')}${m?'<br><small>Thiếu bên '+NAME[other]+'</small>':''}</span><button data-c="${x.c.replace(/"/g,'&quot;')}">✕</button></li>`}).join('')
+    :'<div class="empty">Chưa có đơn nào. Quét hoặc nhập mã để bắt đầu.</div>';
+}
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  data[tab]=data[tab].filter(x=>x.c!==b.dataset.c);save();render()};
+function setTab(t){tab=t;$('t_new').className=t==='new'?'on':'';$('t_done').className=t==='done'?'on':'';render()}
+$('t_new').onclick=()=>setTab('new');$('t_done').onclick=()=>setTab('done');
+$('clearBtn').onclick=()=>{if(confirm('Xóa toàn bộ '+NAME[tab]+'?')){data[tab]=[];save();render()}};
+$('addBtn').onclick=()=>{addCode($('manual').value);$('manual').value='';$('manual').focus()};
+$('manual').onkeydown=e=>{if(e.key==='Enter')$('addBtn').click()};
+
+// Camera
+const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
+let det=null;
+try{if('BarcodeDetector' in window)det=new BarcodeDetector()}catch(e){}
+async function startCam(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
+    const v=$('v');v.srcObject=stream;await v.play();
+    $('cam').style.display='block';$('camBtn').textContent='Tắt camera';
+    timer=setInterval(scan,250);
+  }catch(e){say('Không mở được camera. Hãy cho phép quyền Camera cho ứng dụng.',false)}
+}
+function stopCam(){
+  clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
+  $('cam').style.display='none';$('camBtn').textContent='Mở camera quét';
+}
+let busy=false;
+async function scan(){
+  const v=$('v');if(busy||!v.videoWidth)return;busy=true;
+  try{
+    let code=null;
+    if(det){const r=await det.detect(v);if(r.length)code=r[0].rawValue}
+    if(!code&&window.jsQR){
+      cv.width=v.videoWidth;cv.height=v.videoHeight;cx.drawImage(v,0,0);
+      const img=cx.getImageData(0,0,cv.width,cv.height);
+      const q=jsQR(img.data,img.width,img.height);if(q)code=q.data;
+    }
+    if(code){
+      const now=Date.now(),c=code.trim().toUpperCase();
+      if(c===last&&now-lastAt<2000){lastAt=now}  // tránh báo lặp khi vẫn đang chĩa vào cùng mã
+      else{last=c;lastAt=now;addCode(c)}
+    }
+  }catch(e){}
+  busy=false;
+}
+$('camBtn').onclick=()=>stream?stopCam():startCam();
+render();
+</script>
+</body>
+</html>
